@@ -31,7 +31,8 @@ def check(proj, since=None):
     proj = os.path.abspath(proj); name = os.path.basename(proj.rstrip("/")); fails, lines = [], []
     src = [os.path.join(r, f) for r, _, fs in os.walk(os.path.join(proj, "Source")) for f in fs if f.endswith(SRC_EXT)]
     bins = [p for p in glob.glob(os.path.join(proj, "Binaries", "*", "*"))
-            if p.endswith((".so", ".dylib", ".dll")) or (os.access(p, os.X_OK) and "." not in os.path.basename(p))]
+            if os.path.isfile(p) and (p.lower().endswith((".so", ".dylib", ".dll", ".exe"))
+                                      or (os.access(p, os.X_OK) and "." not in os.path.basename(p)))]
     sm, sp = newest(src); bm, bp = newest(bins)
     if not bins: fails.append("no_binary"); lines.append("BINARY none under Binaries/*/")
     else:
@@ -68,7 +69,18 @@ def selftest():
     os.utime(cpp, (now, now)); rc, o = run(); assert rc == 1 and "binary_older_than_source" in o, o
     os.utime(so, (now + 5, now + 5)); rc, o = run(now + 60); assert rc == 1 and "build_start" in o, o
     open(mk, "wb").write(("\x00" + par + "/GameCore/Source/M/A.cpp\x00").encode()); rc, o = run(); assert rc == 1 and "foreign_makefile" in o, o
-    print("build_fresh PASS selftest (fresh build passes; stale binary, binary from before the build and a copied makefile caught)")
+    win_game = os.path.join(os.path.dirname(d), "GameWin")
+    win_bin = os.path.join(win_game, "Binaries", "Win64")
+    os.makedirs(os.path.join(win_bin, "D3D12"))
+    with contextlib.redirect_stdout(io.StringIO()) as o:
+        assert check(win_game) == 1, o.getvalue()
+        assert "no_binary" in o.getvalue(), o.getvalue()
+    exe = os.path.join(win_bin, "GameWin-Win64-Shipping.exe")
+    with open(exe, "wb") as f: f.write(b"fixture")
+    with contextlib.redirect_stdout(io.StringIO()) as o:
+        assert check(win_game) == 0, o.getvalue()
+        assert os.path.basename(exe) in o.getvalue(), o.getvalue()
+    print("build_fresh PASS selftest (fresh and stale builds, copied makefile, runtime directory and Win64 executable checked)")
     return 0
 
 
