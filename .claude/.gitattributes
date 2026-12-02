@@ -1,0 +1,7 @@
+# Every text file under .claude keeps LF line endings on every checkout, Windows included: a shell script with CRLF
+# endings fails ("set: -: invalid option"), and so do Python heredocs and shebangs.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.glb binary
+*.uasset binary
