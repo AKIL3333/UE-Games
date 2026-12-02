@@ -15,8 +15,11 @@ import json, os, re, sys, urllib.parse, urllib.request
 API = "https://api.sketchfab.com/v3"
 BAD_TAGS = {"noai", "no-ai", "notforai", "not-for-ai", "no_ai", "noaitraining", "createdwithai", "ai-generated", "aigenerated"}
 # "no ai" with a space or hyphen as whole words only (a substring test refuses "piano air" or "casino aisle");
-# joined forms (noai, noaitraining, no_ai) anywhere
-BAD_DESC = re.compile(r"\b(not for ai|no[ -]ai|non-?commercial|do not use for)\b|noai|no_ai")
+# joined forms (noai, noaitraining, no_ai) anywhere. Use restrictions as authors really write them: "personal use only",
+# "not for commercial use", "non commercial" (space, hyphen or joined), "no commercial use", "private use", "editorial use"
+# ("free for personal and commercial use" does not match)
+BAD_DESC = re.compile(r"\b(not for ai|no[ -]ai|non[ -]?commercial|not for (any )?commercial|no commercial|personal use"
+                      r"|private use|editorial use|do not use for)\b|noai|no_ai")
 
 
 def token():
