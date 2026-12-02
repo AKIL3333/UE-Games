@@ -75,10 +75,17 @@ Gq = lambda q: GR @ conv_q(q) @ GR.inverted()
 rest_q = {names[i]: conv_q(rest_ue[i][3:]) for i in common}
 order = [b.name for b in arm.data.bones]            # parents before children
 idx = {n: i for i, n in enumerate(names)}
-fps = 15
-sc.render.fps = fps
+# key each sample at its own game time, so a GLB second is a game second (contact_check.py and render_hold.py turn seconds
+# into frames). The frame rate follows the dump's sample rate (15 for the bench's every-2nd-frame dump at 30 fps, 60 for a
+# game that dumps every frame); GLB time 0 is the first sample.
+dts = np.diff([fr[0] for fr in frames])
+dts = dts[dts > 1e-6]
+fps = max(1, int(round(1.0 / float(np.median(dts))))) if len(dts) else 15
+t0 = frames[0][0]
+sc.render.fps = fps; sc.render.fps_base = 1.0
+print("POSES keyed at %d fps of game time; GLB time 0 = game time %.3f s" % (fps, t0))
 for k, (t, ball, bones) in enumerate(frames):
-    f = 1 + k
+    f = 1 + int(round((t - t0) * fps))
     want = {}
     for n in order:
         if n not in idx:
@@ -134,7 +141,7 @@ for k, (t, ball, bones) in enumerate(frames):
     # adds GR's inverse inside the object and drew a game's bowl upside down beside the hands whenever GR is not identity.
     bobj.location = Gp(ball[:3]); bobj.rotation_quaternion = GR @ conv_q(ball[3:])
     bobj.keyframe_insert("location", frame=f); bobj.keyframe_insert("rotation_quaternion", frame=f)
-sc.frame_start, sc.frame_end = 1, len(frames)
+sc.frame_start, sc.frame_end = 1, 1 + int(round((frames[-1][0] - t0) * fps))
 # an extra static block (a ledge), in Unreal cm: ledge:cx,cy,cz,hx,hy,hz as the 5th argument
 if len(a) > 4 and a[4].startswith("ledge:"):
     v = [float(x) for x in a[4][6:].split(",")]

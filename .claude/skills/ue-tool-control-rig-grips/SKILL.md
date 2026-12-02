@@ -292,7 +292,8 @@ to the hand bone at the pinch point once, and take one magnified still from the 
 - **A pinch whose line runs along the fingers** (a tip pinch) cannot go through a flat thing lying flat with the fingers
   level: on a card, take the side whose pinch line the hand can hold (thumb on top, index under).
 - **A two-handed reach across the body with no collarbone**: the far arm goes through the chest whatever the elbow does.
-- **Reading a GLB's frame as the dump's frame**: `poses_to_glb.py` keys at 24 fps of game time (frame = t x 24).
+- **Reading a GLB's frame as the dump's frame**: `poses_to_glb.py` keys each sample at its game time from the first sample, at
+  the dump's own rate (it prints both); read seconds, never frame numbers (Blender opens the GLB at 24 fps: frame = t x 24 + 1).
 - **Snapping a held object to a planned offset at the grab**: it jumps by however far the hand is off the plan.
 - PBIK carries state between frames; a rig built on a skeletal mesh breaks when the mesh is re-imported (rebuild by script);
   bone names differ by rig (resolve and log every chain; a missing chain silently never runs).
