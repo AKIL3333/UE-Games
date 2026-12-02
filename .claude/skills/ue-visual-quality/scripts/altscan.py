@@ -29,11 +29,15 @@ def scan(src, first=0, last=10 ** 9, block=40, step=6.0, least=6):
     W, H = max(w // 4 // (block // 4) * (block // 4), block // 4), max(h // 4 // (block // 4) * (block // 4), block // 4)
     b = block // 4
     vf = "select=between(n\\,%d\\,%d),scale=%d:%d,format=gray" % (first, last, W, H)
-    p = subprocess.Popen(["ffmpeg", "-v", "error", "-i", src, "-vf", vf, "-vsync", "0", "-f", "rawvideo", "-"], stdout=subprocess.PIPE)
+    p = subprocess.Popen(["ffmpeg", "-v", "error", "-i", src, "-vf", vf, "-fps_mode", "passthrough", "-f", "rawvideo", "-"], stdout=subprocess.PIPE)
     fs = W * H; win = max(int(round(fps / 2)), 2)
     prev = prev2 = None
     cnt = np.zeros((H // b, W // b), np.int32); n = first; start = first; flagged = []
     sx, sy = w / float(W), h / float(H)
+    def finish_window():
+        if cnt.max() >= least:
+            i = np.unravel_index(cnt.argmax(), cnt.shape)
+            flagged.append((start, n - 1, int(i[1] * b * sx), int(i[0] * b * sy), int(cnt.max())))
     while True:
         buf = p.stdout.read(fs)
         if len(buf) < fs: break
@@ -44,11 +48,14 @@ def scan(src, first=0, last=10 ** 9, block=40, step=6.0, least=6):
         prev2, prev = prev, f
         n += 1
         if n - start == win:
-            if cnt.max() >= least:
-                i = np.unravel_index(cnt.argmax(), cnt.shape)
-                flagged.append((start, n - 1, int(i[1] * b * sx), int(i[0] * b * sy), int(cnt.max())))
+            finish_window()
             cnt[:] = 0; start = n
-    p.wait()
+    if p.wait():
+        raise SystemExit("FFmpeg could not decode the selected frames")
+    if n == first:
+        raise SystemExit("No frames decoded in the selected range")
+    if n > start:
+        finish_window()
     return n - first, fps, flagged
 
 
@@ -68,6 +75,14 @@ def selftest():
     assert n == N and abs(fps - 60) < 0.01, (n, fps)
     assert flagged and all(s >= 60 for s, *_ in flagged), flagged                # nothing before the strobe starts: the bar is motion
     assert all(380 <= x <= 480 and 180 <= y <= 280 for _, _, x, y, _ in flagged), flagged
+    n, _, tail = scan(src, first=60, last=88)
+    assert n == 29 and any((s, e) == (60, 88) for s, e, *_ in tail), tail
+    try:
+        scan(src, first=N, last=N + 10)
+    except SystemExit as error:
+        assert "No frames decoded" in str(error), error
+    else:
+        raise AssertionError("expected the empty range to fail")
     print("altscan PASS selftest (moving bar quiet; a block flipping every frame caught at its place and time)")
     return 0
 
