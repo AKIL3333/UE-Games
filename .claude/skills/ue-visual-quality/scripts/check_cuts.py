@@ -31,7 +31,9 @@ def main():
     d = np.abs(np.diff(F, axis=0)).mean(axis=(1, 2))        # d[i] = |F[i+1] - F[i]|
     pops = cuts = 0
     for i in range(1, len(d) - 3):
-        if d[i] > a.cut and d[i] > 3.0 * max(d[i - 1], d[i + 1], 1.0):   # a cut between frame i and i+1
+        # a cut between frame i and i+1: far above the step before it and the new shot's second->third step. Not d[i + 1]:
+        # that is the new shot's first->second step, the very pop measured below, so a big late switch would hide its own cut
+        if d[i] > a.cut and d[i] > 3.0 * max(d[i - 1], d[i + 2], 1.0):
             c = i + 1; d1, d2 = d[c], d[c + 1]                           # first->second, second->third of the new shot
             pop = d1 > a.ratio * d2 + 1.5; cuts += 1
             print(f"CUT t={c / a.fps:7.2f}s frame={c:5d} cut={d[i]:6.1f} first->second={d1:5.1f} second->third={d2:5.1f}" + ("  CUT_POP" if pop else ""))
