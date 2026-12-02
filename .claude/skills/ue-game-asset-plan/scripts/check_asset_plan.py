@@ -181,6 +181,20 @@ def check(d, pats, path):
             W(name, "kind", "kind %r is not one of %s" % (kind, ", ".join(KINDS)))
         if role not in ROLES:
             F(name, "role must be hero, close, mid or background")
+        status = r.get("status", "")
+        if DONE.search(status):
+            outputs = OUTPUT.findall(status)
+            modified = mod.strip().lower() not in ("", "none", "-", "as is", "as-is")
+            if modified and not outputs:
+                # Older plans name the generated file in the modification or notes.
+                outputs = OUTPUT.findall(mod + " " + notes)
+                if not outputs:
+                    W(name, "output", "Status says done: name the file the modification made (e.g. RawAssets/generated/<name>.glb) "
+                                      "so the check can see it exists")
+            root = os.path.dirname(os.path.dirname(os.path.abspath(path)))
+            for filename, _ in outputs:
+                if not os.path.isfile(os.path.join(root, filename)):
+                    F(name, "Status says done but its output %s is not on disk (paths are from the project folder)" % filename)
         near = role in ("hero", "close")
         s = match(src_txt, pats)
         if s is None:
@@ -254,15 +268,6 @@ def check(d, pats, path):
             F(name, "licence says %r: read the item's own page and write its licence" % lic)
         elif BAD_LICENCE.search(lic):
             F(name, "licence %r does not allow this use" % lic)
-        out = OUTPUT.findall(" ".join(r.get(c, "") for c in ("modification", "notes", "status")))
-        if DONE.search(r.get("status", "")) and mod.strip().lower() not in ("", "none", "-", "as is", "as-is"):
-            root = os.path.dirname(os.path.dirname(os.path.abspath(path)))
-            for f, _ in out:
-                if not os.path.exists(f if os.path.isabs(f) else os.path.join(root, f)):
-                    F(name, "Status says done but its output %s is not on disk (paths are from the project folder)" % f)
-            if not out:
-                W(name, "output", "Status says done: name the file the modification made (e.g. RawAssets/generated/<name>.glb) "
-                                  "so the check can see it exists")
         if not r.get("skill"):
             W(name, "skill", "name the skill that builds it (ue-asset-modifier, ue-characters-and-assets, ue-tool-*)")
     n3d = sum(count3d.values())
