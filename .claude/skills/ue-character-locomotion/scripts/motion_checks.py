@@ -67,12 +67,14 @@ def analyse(rows, feet, trunk, a):
     # feet
     slides, sliding, flt, snk, planted_frames, soles, notes = [], 0, 0, 0, 0, {}, []
     for ft in feet:
-        # a column counts for this actor when its first row fills it (a log of mixed actors leaves others' cells empty)
-        has_flag = rows[0].get(ft + "_planted", "") not in ("", None)
-        has_gz = any(r.get(ft + "_gz", "") not in ("", None) for r in rows)
-        has_sole = rows[0].get(ft + "_sole", "") not in ("", None)
         zs = [F(r, ft + "_z") for r in rows]
-        low = pct([z for z in zs if z is not None], 0.05)
+        measured_z = [z for z in zs if z is not None]
+        if not measured_z:
+            continue  # mixed-actor logs also contain columns belonging to other actors
+        low = pct(measured_z, 0.05)
+        has_flag = any(r.get(ft + "_planted", "") not in ("", None) for r in rows)
+        has_gz = any(r.get(ft + "_gz", "") not in ("", None) for r in rows)
+        has_sole = any(r.get(ft + "_sole", "") not in ("", None) for r in rows)
         # the sole: how far the logged point sits above the sole when standing flat (a foot bone sits 10-17 cm up)
         sole_arg = str(getattr(a, "sole", "") or "")
         if has_sole:
@@ -110,6 +112,9 @@ def analyse(rows, feet, trunk, a):
                         flt += 1
                     if -h > a.sink:
                         snk += 1
+                if x is None or y is None:
+                    prev = None
+                    continue
                 if prev is not None and t > prev[2]:
                     v = math.hypot(x - prev[0], y - prev[1]) / (t - prev[2])
                     slides.append(v)
@@ -132,17 +137,23 @@ def analyse(rows, feet, trunk, a):
     # trunk shake, in the body's own frame
     d2s, zig = [], 0
     for p in trunk:
-        loc = []
+        prev2 = prev1 = prev_d2 = None
         for r in rows:
+            x, y, z = (F(r, p + axis) for axis in ("_x", "_y", "_z"))
+            if x is None or y is None or z is None:
+                prev2 = prev1 = prev_d2 = None
+                continue
             yaw = math.radians(F(r, "yaw"))
-            dx, dy, dz = F(r, p + "_x") - F(r, "root_x"), F(r, p + "_y") - F(r, "root_y"), F(r, p + "_z") - F(r, "root_z")
+            dx, dy, dz = x - F(r, "root_x"), y - F(r, "root_y"), z - F(r, "root_z")
             c, s = math.cos(-yaw), math.sin(-yaw)
-            loc.append((c * dx - s * dy, s * dx + c * dy, dz))
-        d2 = [tuple(loc[i + 1][k] - 2 * loc[i][k] + loc[i - 1][k] for k in range(3)) for i in range(1, n - 1)]
-        d2s += [math.sqrt(sum(c * c for c in v)) for v in d2]
-        for i in range(1, len(d2)):
-            if any(d2[i][k] * d2[i - 1][k] < 0 and abs(d2[i][k]) > a.zig and abs(d2[i - 1][k]) > a.zig for k in range(3)):
-                zig += 1
+            pos = (c * dx - s * dy, s * dx + c * dy, dz)
+            if prev2 is not None:
+                d2 = tuple(pos[k] - 2 * prev1[k] + prev2[k] for k in range(3))
+                d2s.append(math.sqrt(sum(v * v for v in d2)))
+                if prev_d2 is not None and any(u * v < 0 and min(abs(u), abs(v)) > a.zig for u, v in zip(prev_d2, d2)):
+                    zig += 1
+                prev_d2 = d2
+            prev2, prev1 = prev1, pos
     out.update(shake_mean=sum(d2s) / len(d2s) if d2s else 0.0, shake_p95=pct(d2s, 0.95), shake_max=max(d2s) if d2s else 0.0, zigzag=zig)
     # yaw steps and crab
     ysteps, crab, worst = 0, 0, 0.0
@@ -178,8 +189,7 @@ def run(path, a):
     tot = {"sliding": 0, "float": 0, "sink": 0, "zigzag": 0, "yaw_steps": 0, "crab": 0}
     worst_slide = 0.0
     for name, rs in sorted(by.items()):
-        own = lambda ps: [p for p in ps if rs[0].get(p + "_z", "") not in ("", None)]   # this actor's own points
-        o = analyse(rs, own(feet), own(trunk), a)
+        o = analyse(rs, feet, trunk, a)
         print("MOTION actor=%s frames=%d planted=%d slide_mean=%.1f slide_p95=%.1f sliding=%d float=%d sink=%d shake_mean=%.2f "
               "shake_p95=%.2f shake_max=%.1f zigzag=%d yaw_steps=%d crab=%d crab_worst=%.0f"
               % (name, o["frames"], o["planted"], o["slide_mean"], o["slide_p95"], o["sliding"], o["float"], o["sink"],
@@ -201,7 +211,7 @@ def run(path, a):
 
 def selftest(a):
     """A synthetic walker: clean, then one fault at a time. Each check must stay quiet on clean motion and fire on its fault."""
-    import os, tempfile
+    import contextlib, io, os, tempfile
 
     def walk(fault, bone=0.0, sole_col=False):
         rows, fps, speed, stride = [], 30.0, 120.0, 60.0
@@ -230,7 +240,7 @@ def selftest(a):
                     lock[side] = None
                     fx = x + stride / 2 - stride + (cyc - 0.5) * 2 * 2 * stride
                     fz = 8.0 * math.sin((cyc - 0.5) * 2 * math.pi)
-                if fault == "float" and planted and 100 <= i < 110:
+                if fault in ("float", "late-float") and planted and 100 <= i < 110:
                     fz = 8.0
                 r.update({side + "_x": fx, side + "_y": ry + sgn * 12.0, side + "_z": fz + bone, side + "_gz": 0.0})
                 if fault != "noflag":
@@ -240,6 +250,10 @@ def selftest(a):
             jit = (2.0 if i % 2 else -2.0) if fault == "shake" and 60 <= i < 120 else 0.0
             r.update(pelvis_x=x, pelvis_y=ry + jit, pelvis_z=95.0 + 2.0 * math.sin(4 * math.pi * x / (2 * stride)),
                      head_x=x + 5, head_y=ry, head_z=165.0)
+            if fault == "late-float" and i == 0:
+                for col in r:
+                    if col.startswith(("foot_", "pelvis_", "head_")):
+                        r[col] = ""
             rows.append(r)
         fd, p = tempfile.mkstemp(suffix=".csv")
         with os.fdopen(fd, "w", newline="") as f:
@@ -256,6 +270,15 @@ def selftest(a):
         return analyse(rows, ["foot_l", "foot_r"], ["pelvis", "head"], b)
 
     clean = one("clean")
+    # Exercise actor-level point discovery through the same entry point as --strict.
+    late_path = walk("late-float", bone=16.0, sole_col=True)
+    opts = argparse.Namespace(**vars(a))
+    opts.actor, opts.feet, opts.trunk, opts.strict = "", "", "", True
+    try:
+        with contextlib.redirect_stdout(io.StringIO()) as log:
+            late_result = run(late_path, opts)
+    finally:
+        os.remove(late_path)
     checks = [
         ("clean is quiet", clean["sliding"] == 0 and clean["float"] == 0 and clean["sink"] == 0 and clean["zigzag"] == 0
          and clean["yaw_steps"] == 0 and clean["crab"] == 0 and clean["slide_mean"] < 1.0),
@@ -267,6 +290,7 @@ def selftest(a):
         # a foot BONE 16 cm over the sole: misread without the sole (and a note says so), quiet with it, a real float still fires
         ("bone, no sole", one("clean", 16.0)["float"] > 100 and len(one("clean", 16.0)["notes"]) == 2),
         ("sole column", one("clean", 16.0, sole_col=True)["float"] == 0 and one("float", 16.0, sole_col=True)["float"] > 0),
+        ("late pose data", late_result == 1 and " float=10 " in log.getvalue()),
         ("sole auto", one("clean", 16.0, sole="auto")["float"] == 0 and one("float", 16.0, sole="auto")["float"] > 0),
         ("sole given", one("clean", 16.0, sole="16")["float"] == 0),
         ("no flag + sole", one("noflag", 16.0, sole_col=True)["planted"] > 0.9 * clean["planted"]),
