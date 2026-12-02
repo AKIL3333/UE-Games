@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Every triangle of a GLB in world space, with no Blender: a small reader the checks here share (make_ground_grid.py,
 check_path_clear.py). Applies the whole node hierarchy (matrix or translation/rotation/scale), reads indexed and unindexed
-triangle primitives, and returns float64 arrays.
+triangle lists, strips and fans, and returns float64 arrays.
 
     import gltf_tris; T, names = gltf_tris.triangles("SM_Floor.glb", frame="zup")     # T: (n, 3, 3), names: (n,) "mesh/material"
     python3 gltf_tris.py <file.glb> [--frame zup|gltf]                                  # prints counts and bounds
@@ -59,6 +59,23 @@ def local_matrix(nd):
     M[:3, 3] = nd.get("translation", [0, 0, 0]); return M
 
 
+def primitive_triangles(points, indices, mode):
+    if mode == 4:  # TRIANGLES
+        return points[indices[:len(indices) // 3 * 3].reshape(-1, 3)]
+    if len(indices) < 3:
+        return np.empty((0, 3, 3), dtype=points.dtype)
+    if mode == 5:  # TRIANGLE_STRIP alternates winding at every vertex.
+        faces = np.column_stack((indices[:-2], indices[1:-1], indices[2:]))
+        faces[1::2] = faces[1::2][:, [1, 0, 2]]
+    else:  # TRIANGLE_FAN shares its first vertex across all faces.
+        centers = np.full_like(indices[2:], indices[0])
+        faces = np.column_stack((centers, indices[1:-1], indices[2:]))
+    triangles = points[faces]
+    # Degenerate faces can join disconnected strips. They draw no surface.
+    normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
+    return triangles[np.any(normals != 0, axis=1)]
+
+
 def triangles(path, frame="zup"):
     """(T, names): T (n, 3, 3) world-space triangles, names (n,) 'mesh/material' labels"""
     js, binc = read_glb(path)
@@ -71,11 +88,12 @@ def triangles(path, frame="zup"):
         if "mesh" in nd:
             mesh = js["meshes"][nd["mesh"]]
             for p in mesh["primitives"]:
-                if p.get("mode", 4) != 4: continue
+                mode = p.get("mode", 4)
+                if mode not in (4, 5, 6): continue
                 P = accessor(js, binc, p["attributes"]["POSITION"]).astype(np.float64)
                 P = np.einsum("ij,kj->ik", P, M[:3, :3]) + M[:3, 3]      # einsum: macOS Accelerate's matmul raises false FP warnings
                 I = accessor(js, binc, p["indices"]).reshape(-1).astype(np.int64) if "indices" in p else np.arange(len(P))
-                t = P[I[: len(I) // 3 * 3].reshape(-1, 3)]
+                t = primitive_triangles(P, I, mode)
                 mi = p.get("material"); mat = js["materials"][mi].get("name", f"mat{mi}") if mi is not None else "-"
                 tris.append(t); names.extend([f"{mesh.get('name', 'mesh')}/{mat}"] * len(t))
         for c in nd.get("children", []): walk(c, M)
