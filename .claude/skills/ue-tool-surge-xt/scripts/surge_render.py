@@ -65,6 +65,12 @@ JOBS = [  # (output name, factory patch, notes, seconds)
     ("surge_impact", "Kick 909ish", [(36, 127, 0.0, 0.2)], 1.0),
     ("surge_alarm", "Alarm", [(64, 110, 0.0, 1.5)], 2.5),
 ]
+# the factory folder to fall back to when a job's patch is missing: one entry per job, kept beside JOBS
+FALLBACK = {"surge_relay_powerup": "FX", "surge_zap": "FX", "surge_ui_select": "Plucks", "surge_drone_hum": "Pads",
+            "surge_skim": "FX", "surge_impact": "Percussion", "surge_alarm": "FX"}
+nofb = [j[0] for j in JOBS if j[0] not in FALLBACK]
+if nofb:
+    raise SystemExit("SURGE_PROBLEM no FALLBACK category for " + ", ".join(nofb) + ": add one beside JOBS")
 listing = {}
 for d, _, fs in os.walk(PATCHES):
     for f in fs:
@@ -76,8 +82,9 @@ for name, patch, notes, secs in JOBS:
         path = find(patch)
     except SystemExit:
         # fall back to the first patch in the category that best matches the sound's job
-        cat = {"surge_relay_powerup": "FX", "surge_zap": "FX", "surge_ui_select": "Plucks", "surge_drone_hum": "Pads",
-               "surge_skim": "FX", "surge_thunder": "FX"}[name]
+        cat = FALLBACK[name]
+        if not listing.get(cat):
+            raise SystemExit("SURGE_PROBLEM no patch %s and no factory folder %s to fall back to (in %s)" % (patch, cat, PATCHES))
         path = os.path.join(PATCHES, cat, sorted(listing[cat])[0] + ".fxp")
     load_patch(p, path)
     a = render(p, notes, secs)
