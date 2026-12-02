@@ -5,7 +5,8 @@
 //   BONES <bone> <bone> ...                       every bone of the skeleton, in index order
 //   REST  x y z qx qy qz qw  (per bone)           the reference pose in world space (cm; quaternion x y z w)
 //   F <t> x y z qx qy qz qw  (held object, then per bone: world transform as drawn this frame)
-// t is game seconds; poses_to_glb.py keys the GLB at t x 24.
+// t is game seconds; poses_to_glb.py keys each sample at its own time (GLB time = t minus the first sample's t), at the
+// dump's sample rate, so contact_check.py and render_hold.py take game seconds from the first sample.
 //
 // Dump the held object WHERE IT IS DRAWN (its component's world transform this frame), never the planned offset:
 // a game that dumped the plan saw the handle across the knuckles in the check while the game drew it in the hand.
