@@ -80,7 +80,7 @@ def cmd(c, timeout=25.0):
     return ok, reply
 
 
-for f in sorted(glob.glob(os.path.join(IN, "*.wav"))):
+def master(f):
     name = os.path.basename(f)
     cmd('Import2: Filename="%s"' % f)
     cmd("SelectAll:")
@@ -92,12 +92,22 @@ for f in sorted(glob.glob(os.path.join(IN, "*.wav"))):
     # measured here with pyloudnorm) is above -1 dBFS, pull it back down to -1 dBFS (only ever down)
     import numpy as np, soundfile as sf, pyloudnorm as pl
     a, sr = sf.read(f)
-    pk = 20 * np.log10(np.abs(a).max() / np.abs(a).max() * 10 ** (-1 / 20))      # after the first normalize the peak is -1 dBFS
-    gain = -18.0 - pl.Meter(sr).integrated_loudness(a / np.abs(a).max() * 10 ** (-1 / 20))
-    if pk + gain > -1.0:
+    peak = float(np.abs(a).max()) if a.size else 0.0
+    secs = len(a) / sr
+    if peak == 0.0:
+        print("AUD %s is silent: no loudness to match" % name, flush=True)
+    elif secs < 0.4:
+        # pyloudnorm needs one 0.4 s block (shorter raises ValueError): level a click or tick by its peak, as master.py does
         cmd("SelectAll:")
         cmd("Normalize: PeakLevel=-1 ApplyGain=1 RemoveDcOffset=0 StereoIndependent=0")
-        print("AUD peak guard on %s (predicted %+.1f dBFS)" % (name, pk + gain), flush=True)
+        print("AUD %s is %.2f s, too short to measure loudness: levelled by peak (-1 dBFS)" % (name, secs), flush=True)
+    else:
+        pk = -1.0                                                                   # after the first normalize the peak is -1 dBFS
+        gain = -18.0 - pl.Meter(sr).integrated_loudness(a / peak * 10 ** (-1 / 20))
+        if pk + gain > -1.0:
+            cmd("SelectAll:")
+            cmd("Normalize: PeakLevel=-1 ApplyGain=1 RemoveDcOffset=0 StereoIndependent=0")
+            print("AUD peak guard on %s (predicted %+.1f dBFS)" % (name, pk + gain), flush=True)
     ok, info = cmd("GetInfo: Type=Clips Format=JSON")
     end = None
     try:
@@ -112,10 +122,18 @@ for f in sorted(glob.glob(os.path.join(IN, "*.wav"))):
     cmd('Export2: Filename="%s" NumChannels=2' % os.path.join(OUT, name), timeout=60)
     cmd("SelectAll:")
     cmd("RemoveTracks:")
-shot("end")
+
+
+# whatever happens to one file, Xvfb on :93 and Audacity are stopped, or the next run finds the display and the pipes taken
 try:
-    to.write("Exit:\n"); to.flush()
-except Exception:
-    pass
-time.sleep(3); stop()
+    for f in sorted(glob.glob(os.path.join(IN, "*.wav"))):
+        master(f)
+    shot("end")
+    try:
+        to.write("Exit:\n"); to.flush()
+    except Exception:
+        pass
+    time.sleep(3)
+finally:
+    stop()
 print("AUD done", len(glob.glob(os.path.join(OUT, "*.wav"))), "files")
