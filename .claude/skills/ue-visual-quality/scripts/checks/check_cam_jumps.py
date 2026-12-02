@@ -11,12 +11,15 @@ a dodge, a long rack whose frame width follows the car) is listed as FAST_MOVE a
 "jumps" per clip that were one smooth move each). --v1 restores the old rule. --selftest."""
 import csv, math, os, sys
 import numpy as np
+from check_common import cam_basis
 SPIKE = 2.5
 
-def ang(p0, y0, p1, y1):
-    def v(p, y):
-        p, y = math.radians(p), math.radians(y); return (math.cos(p) * math.cos(y), math.cos(p) * math.sin(y), math.sin(p))
-    a, b = v(p0, y0), v(p1, y1); d = max(-1.0, min(1.0, sum(x * z for x, z in zip(a, b)))); return math.degrees(math.acos(d))
+def ang(p0, y0, p1, y1, r0=0.0, r1=0.0):
+    # The trace of the relative rotation is 1 + 2*cos(angle).
+    axes0, axes1 = cam_basis(p0, y0, r0), cam_basis(p1, y1, r1)
+    trace = sum(float(np.dot(a, b)) for a, b in zip(axes0, axes1))
+    return math.degrees(math.acos(max(-1.0, min(1.0, (trace - 1.0) / 2.0))))
+
 
 def main():
     if "--selftest" in sys.argv: return selftest()
@@ -26,16 +29,30 @@ def main():
     fails = []; cuts = []; shots = []; worst = (0.0, -1, ""); jumps = []; steps = {}
     t = [float(r["video_s"]) for r in rows]; start = 0
     def f(r, k):
-        try: return float(r[k])
+        try:
+            value = float(r.get(k))
+            return value if math.isfinite(value) else None
         except (TypeError, ValueError): return None
+    required = ["cam_x", "cam_y", "cam_z", "cam_pitch", "cam_yaw", "cam_fov"]
+    if "cam_roll" in rows[0]: required.append("cam_roll")
+    for i, row in enumerate(rows):
+        if row["shot"] == "none": continue
+        missing = [column for column in required if f(row, column) is None]
+        if missing:
+            print(f"CUTS_FAIL missing camera data at frame {i}: {', '.join(missing)}")
+            return 1
+    if all(row["shot"] == "none" for row in rows):
+        print("CUTS_FAIL no active camera frames")
+        return 1
     for i, r in enumerate(rows):
         if i == 0: continue
         if r["cut"] == "1":
             cuts.append((i, t[i], rows[i - 1]["shot"], r["shot"])); shots.append((rows[start]["shot"], start, i, t[i] - t[start])); start = i; continue
         p, q = rows[i - 1], r
-        if f(p, "cam_x") is None or f(q, "cam_x") is None: continue
+        if p["shot"] == "none" or q["shot"] == "none": continue
         mv = math.dist((f(p, "cam_x"), f(p, "cam_y"), f(p, "cam_z")), (f(q, "cam_x"), f(q, "cam_y"), f(q, "cam_z"))) / 100.0
-        tu = ang(f(p, "cam_pitch"), f(p, "cam_yaw"), f(q, "cam_pitch"), f(q, "cam_yaw"))
+        tu = ang(f(p, "cam_pitch"), f(p, "cam_yaw"), f(q, "cam_pitch"), f(q, "cam_yaw"),
+                 f(p, "cam_roll") or 0.0, f(q, "cam_roll") or 0.0)
         w0, w1 = f(p, "cam_w") or 1.0, f(q, "cam_w") or 1.0; dw = abs(w1 - w0) / max(w0, 0.01)
         fv0, fv1 = f(p, "cam_fov") or 1.0, f(q, "cam_fov") or 1.0; dfov = abs(fv1 - fv0) / max(fv0, 0.01)
         lim = max(0.6, 0.07 * w1); score = max(mv / lim, tu / 3.0, dw / 0.03, dfov / 0.03)
@@ -78,11 +95,15 @@ def main():
 
 def selftest():
     import tempfile, subprocess, io, contextlib
-    def take(pos, cuts=()):
+    def take(pos, cuts=(), rolls=None):
         d = tempfile.mkdtemp(prefix="cc_st_")
         with open(os.path.join(d, "frames.csv"), "w", newline="") as fh:
-            w = csv.writer(fh); w.writerow(["frame", "video_s", "cam_x", "cam_y", "cam_z", "cam_pitch", "cam_yaw", "cam_fov", "cut", "shot", "cam_w"])
-            for i, (x, z) in enumerate(pos): w.writerow([i, i / 60, x, 0, z, -10, 0, 60, int(i in cuts), "a" if i < 60 else "b", 10])
+            header = ["frame", "video_s", "cam_x", "cam_y", "cam_z", "cam_pitch", "cam_yaw", "cam_fov", "cut", "shot", "cam_w"]
+            w = csv.writer(fh)
+            w.writerow(header if rolls is None else header + ["cam_roll"])
+            for i, (x, z) in enumerate(pos):
+                row = [i, i / 60, x, 0, z, -10, 0, 60, int(i in cuts), "a" if i < 60 else "b", 10]
+                w.writerow(row if rolls is None else row + [rolls[i]])
         out = io.StringIO()
         with contextlib.redirect_stdout(out): rc = main_args(d)
         return rc, out.getvalue()
@@ -93,6 +114,14 @@ def selftest():
     # a one-frame 1.5 m pop in a slow move
     pop = [(i * 30.0 + (150 if i >= 100 else 0), 200) for i in range(150)]
     rc, o = take(pop, cuts=(60,)); assert rc == 1 and "camera_jumps=1" in o, o
+    steady = [(0, 200)] * 150
+    rolls = [0] * len(steady)
+    rolls[90] = 90
+    rc, o = take(steady, cuts=(60,), rolls=rolls)
+    assert rc == 1 and "camera_jumps=2" in o, o
+    steady[90] = ("", 200)
+    rc, o = take(steady, cuts=(60,))
+    assert rc == 1 and "missing camera data at frame 90" in o, o
     print("check_cam_jumps PASS selftest (smooth fast crane = FAST_MOVE, not a jump; one-frame 1.5 m pop caught)")
     return 0
 
