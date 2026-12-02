@@ -180,12 +180,14 @@ def frames_csv(pfx, out_dir):
     shots = shot_per_frame(cuts, n); cutf = {f for f, _ in cuts}
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(out_dir, "frames.csv"), "w", newline="") as fh:
-        w = csv.writer(fh); w.writerow(["frame", "video_s", "cam_x", "cam_y", "cam_z", "cam_pitch", "cam_yaw", "cam_fov", "cut", "shot", "cam_w"])
+        w = csv.writer(fh); w.writerow(["frame", "video_s", "cam_x", "cam_y", "cam_z", "cam_pitch", "cam_yaw", "cam_roll", "cam_fov", "cut", "shot", "cam_w"])
         for i in range(n):
             g = lambda k: ("" if k not in tr or np.isnan(tr[k][i]) else f"{tr[k][i]:.4f}")
             fd = tr["focus"][i] if "focus" in tr else np.nan; fv = tr["fov"][i] if "fov" in tr else np.nan
             cw = "" if np.isnan(fd) or np.isnan(fv) else f"{2 * fd * math.tan(math.radians(fv) / 2) / 100:.3f}"
-            w.writerow([i, f"{i / FPS:.4f}", g("cx"), g("cy"), g("cz"), g("pitch"), g("yaw"), g("fov"), 1 if i in cutf and i > 0 else 0, shots[i], cw])
+            # Older camera tracks omit roll and describe a level horizon.
+            roll = g("roll") if "roll" in tr else "0"
+            w.writerow([i, f"{i / FPS:.4f}", g("cx"), g("cy"), g("cz"), g("pitch"), g("yaw"), roll, g("fov"), 1 if i in cutf and i > 0 else 0, shots[i], cw])
 
 
 if __name__ == "__main__":
